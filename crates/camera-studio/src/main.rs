@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod cli;
 #[cfg(feature = "demo")]
@@ -11,7 +13,24 @@ mod widgets;
 
 use clap::Parser;
 
+#[cfg(windows)]
+fn attach_parent_console() {
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+    // Best-effort: attaches to an existing parent terminal when invoked from CLI,
+    // and silently no-ops when launched from Explorer so no console window pops up.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    attach_parent_console();
+
     let options = cli::Cli::parse();
     match options.command {
         Some(command) => {

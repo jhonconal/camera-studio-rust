@@ -404,6 +404,7 @@ dependencies = [
  "chrono",
  "clap",
  "eframe",
+ "image",
  "serde_json",
  "tracing",
  "tracing-subscriber",

@@ -11,6 +11,10 @@ repository.workspace = true
 name = "camera-studio"
 path = "src/main.rs"
 
+[features]
+default = []
+demo = []
+
 [dependencies]
 camera-app = { path = "../camera-app" }
 camera-capture = { path = "../camera-capture" }
@@ -18,6 +22,7 @@ camera-core = { path = "../camera-core" }
 camera-media = { path = "../camera-media" }
 anyhow.workspace = true
 chrono.workspace = true
+image.workspace = true
 serde_json.workspace = true
 clap.workspace = true
 eframe.workspace = true

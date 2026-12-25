@@ -239,7 +239,7 @@ impl AppController {
         ffmpeg: Option<FfmpegInfo>,
     ) -> Self {
         let mut startup_toasts: Vec<(ToastKind, String)> = Vec::new();
-        let settings = sanitize_initial_settings(settings, &mut startup_toasts);
+        let settings = sanitize_initial_settings(settings, &mut startup_toasts, false);
         Self::assemble(backend, None, settings, startup_toasts, ffmpeg)
     }
 
@@ -1328,14 +1328,16 @@ fn load_initial_settings(
             Settings::default()
         }
     };
-    sanitize_initial_settings(settings, startup_toasts)
+    sanitize_initial_settings(settings, startup_toasts, true)
 }
 
 /// Normalizes settings, fills in the default output directory, drops a logo
-/// that can no longer be loaded and creates the output directory (best effort).
+/// that can no longer be loaded and optionally creates the output directory
+/// (best effort).
 fn sanitize_initial_settings(
     mut settings: Settings,
     startup_toasts: &mut Vec<(ToastKind, String)>,
+    create_output_dir: bool,
 ) -> Settings {
     if settings.output.output_dir.as_os_str().is_empty() {
         settings.output.output_dir = default_output_dir();
@@ -1355,13 +1357,16 @@ fn sanitize_initial_settings(
     }
 
     // Creating the output directory at startup is best effort; failure is
-    // reported when a recording or snapshot is actually attempted.
-    if let Err(err) = std::fs::create_dir_all(&settings.output.output_dir) {
-        tracing::warn!(
-            %err,
-            dir = %settings.output.output_dir.display(),
-            "启动时无法创建输出目录"
-        );
+    // reported when a recording or snapshot is actually attempted. Read-only
+    // CLI invocations (devices / probe) skip this step.
+    if create_output_dir {
+        if let Err(err) = std::fs::create_dir_all(&settings.output.output_dir) {
+            tracing::warn!(
+                %err,
+                dir = %settings.output.output_dir.display(),
+                "启动时无法创建输出目录"
+            );
+        }
     }
     settings
 }

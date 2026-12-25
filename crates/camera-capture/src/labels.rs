@@ -51,8 +51,8 @@ pub fn v4l2_meta(id: u32, driver_name: &str) -> (String, ControlGroup, (u8, u8, 
 /// Unit suffix shown next to a control's value.
 pub fn v4l2_unit(id: u32) -> &'static str {
     match id {
-        V4L2_CID_WHITE_BALANCE_TEMPERATURE => " K",
-        V4L2_CID_EXPOSURE_ABSOLUTE => " ×100µs",
+        V4L2_CID_WHITE_BALANCE_TEMPERATURE => "K",
+        V4L2_CID_EXPOSURE_ABSOLUTE => "×100µs",
         _ => "",
     }
 }
@@ -164,5 +164,23 @@ mod tests {
         let (label, group, _) = known_meta("WhiteBalance");
         assert_eq!(label, "白平衡");
         assert_eq!(group, ControlGroup::WhiteBalance);
+    }
+
+    #[test]
+    fn v4l2_units_have_no_leading_whitespace() {
+        for id in [
+            V4L2_CID_WHITE_BALANCE_TEMPERATURE,
+            V4L2_CID_EXPOSURE_ABSOLUTE,
+            V4L2_CID_BRIGHTNESS,
+        ] {
+            let unit = v4l2_unit(id);
+            assert_eq!(
+                unit,
+                unit.trim_start(),
+                "unit for {id:#x} had leading space"
+            );
+        }
+        assert_eq!(v4l2_unit(V4L2_CID_WHITE_BALANCE_TEMPERATURE), "K");
+        assert_eq!(v4l2_unit(V4L2_CID_EXPOSURE_ABSOLUTE), "×100µs");
     }
 }

@@ -586,3 +586,12 @@ pub fn part_files(dir: &Path) -> Vec<String> {
         .filter(|name| name.ends_with(".part"))
         .collect()
 }
+
+/// Serializes FFmpeg-spawning integration tests so concurrent test threads do
+/// not saturate the CPU and cause spurious dropped frames.
+pub fn lock_ffmpeg_test() -> MutexGuard<'static, ()> {
+    static FFMPEG_TEST_LOCK: Mutex<()> = Mutex::new(());
+    FFMPEG_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+}

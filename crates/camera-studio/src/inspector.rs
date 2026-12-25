@@ -383,10 +383,10 @@ fn device_tab(ui: &mut Ui, ctx: &InspectorCtx<'_>, actions: &mut Vec<UiAction>) 
         .map(|&fps| (fps, format!("{fps} fps")))
         .collect();
 
-    // Pixel formats at the current resolution + fps, best first.
+    // Pixel formats at the current resolution, best first.
     let mut pix_list: Vec<PixelFormat> = formats
         .iter()
-        .filter(|f| f.width == current.width && f.height == current.height && f.fps == current.fps)
+        .filter(|f| f.width == current.width && f.height == current.height)
         .map(|f| f.pixel_format.clone())
         .collect();
     pix_list.sort_by_key(|p| p.preference_rank());

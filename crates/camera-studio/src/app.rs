@@ -10,11 +10,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use camera_app::{AppController, CameraPhase, RecordingPhase, ToastKind};
+#[cfg(not(feature = "demo"))]
 use camera_capture::NokhwaBackend;
 use camera_core::{ControlKind, DeviceId, VideoFormat};
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Layout, Margin,
-    RichText, Sense, Stroke, Ui, Vec2, ViewportCommand,
+    self, Align, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Frame, Id, Key,
+    Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2,
+    ViewportCommand,
 };
 
 use crate::file_picker::{FilePicker, PickerMode, PickerOutcome};
@@ -51,6 +53,7 @@ pub struct CameraStudioApp {
     controller: AppController,
     preview: PreviewState,
     ui_state: UiState,
+    brand_logo: TextureHandle,
     tab: InspectorTab,
     picker: Option<FilePicker>,
     closing_wait: bool,
@@ -58,13 +61,27 @@ pub struct CameraStudioApp {
     last_view_key: Option<(DeviceId, VideoFormat)>,
 }
 
+fn load_brand_logo(ctx: &egui::Context) -> TextureHandle {
+    const LOGO_PNG: &[u8] = include_bytes!("../../../assets/icons/logo-mark.png");
+    let decoded = image::load_from_memory(LOGO_PNG)
+        .expect("embedded assets/icons/logo-mark.png must be a valid PNG")
+        .to_rgba8();
+    let (width, height) = decoded.dimensions();
+    let image = ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &decoded);
+    ctx.load_texture("brand_logo", image, TextureOptions::LINEAR)
+}
+
 impl CameraStudioApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         crate::theme::install(&cc.egui_ctx);
-        let controller = AppController::with_settings_path(
-            Arc::new(NokhwaBackend::new()),
-            camera_app::default_settings_path(),
-        );
+        let brand_logo = load_brand_logo(&cc.egui_ctx);
+        #[cfg(feature = "demo")]
+        let backend: Arc<dyn camera_core::CameraBackend> =
+            Arc::new(crate::demo::DemoBackend::new());
+        #[cfg(not(feature = "demo"))]
+        let backend: Arc<dyn camera_core::CameraBackend> = Arc::new(NokhwaBackend::new());
+        let controller =
+            AppController::with_settings_path(backend, camera_app::default_settings_path());
         let repaint_ctx = cc.egui_ctx.clone();
         controller.set_waker(Some(Box::new(move || repaint_ctx.request_repaint())));
         let ui_state = UiState::new(controller.settings());
@@ -72,6 +89,7 @@ impl CameraStudioApp {
             controller,
             preview: PreviewState::new(),
             ui_state,
+            brand_logo,
             tab: InspectorTab::Device,
             picker: None,
             closing_wait: false,
@@ -299,7 +317,7 @@ impl CameraStudioApp {
                     .stroke(Stroke::new(1.0_f32, BORDER)),
             )
             .show(ctx, |ui| {
-                top_action = top_bar(ui, &self.controller);
+                top_action = top_bar(ui, &self.controller, &self.brand_logo);
             });
 
         let mut bottom_action = None;
@@ -533,29 +551,40 @@ fn status_pill_info(controller: &AppController) -> (&'static str, Color32, Color
     }
 }
 
-fn top_bar(ui: &mut Ui, controller: &AppController) -> Option<TopAction> {
+fn top_bar(
+    ui: &mut Ui,
+    controller: &AppController,
+    brand_logo: &TextureHandle,
+) -> Option<TopAction> {
     let mut action = None;
     ui.horizontal_centered(|ui| {
-        // Brand mark: an amber rounded square with a camera lens.
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-        {
-            let painter = ui.painter();
-            painter.rect_filled(rect, CornerRadius::same(10), AMBER);
-            let c = rect.center();
-            painter.circle_stroke(c, 9.5, Stroke::new(2.0_f32, DARK_TEXT));
-            painter.circle_filled(c, 3.6, DARK_TEXT);
-            painter.circle_filled(
-                c + Vec2::new(3.2, -3.2),
-                1.3,
-                Color32::from_rgb(0xFF, 0xE2, 0xB0),
-            );
-        }
+        // Brand mark loaded from assets/icons/logo-mark.png (preserving aspect ratio).
+        let (slot, _) = ui.allocate_exact_size(Vec2::new(44.0, 36.0), Sense::hover());
+        let [lw, lh] = brand_logo.size();
+        let aspect = if lh > 0 {
+            lw as f32 / lh as f32
+        } else {
+            1.5
+        };
+        let target_w = (slot.height() * aspect).min(slot.width());
+        let target_h = target_w / aspect;
+        let logo_rect = Rect::from_center_size(slot.center(), Vec2::new(target_w, target_h));
+        ui.painter().image(
+            brand_logo.id(),
+            logo_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
         ui.add_space(4.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(RichText::new("Camera Studio").size(15.5).color(TEXT).strong());
-            ui.label(RichText::new("摄像头工作站").size(11.0).color(MUTED));
-        });
+        ui.allocate_ui_with_layout(
+            Vec2::new(112.0, 38.0),
+            Layout::top_down(Align::LEFT),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(RichText::new("Camera Studio").size(15.5).color(TEXT).strong());
+                ui.label(RichText::new("摄像头工作站").size(11.0).color(MUTED));
+            },
+        );
         ui.add_space(12.0);
         ui.separator();
         ui.add_space(4.0);
@@ -1051,12 +1080,12 @@ fn draw_toasts(ctx: &egui::Context, controller: &mut AppController, ui_state: &m
                             .inner_margin(Margin::same(10))
                             .show(ui, |ui| {
                                 ui.set_width(340.0);
-                                ui.horizontal(|ui| {
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     let (bar, _) = ui
                                         .allocate_exact_size(Vec2::new(3.0, 36.0), Sense::hover());
                                     ui.painter().rect_filled(bar, CornerRadius::same(2), accent);
                                     ui.add_space(2.0);
-                                    ui.vertical(|ui| {
+                                    ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
                                         ui.set_width(286.0);
                                         ui.spacing_mut().item_spacing.y = 2.0;
                                         ui.label(

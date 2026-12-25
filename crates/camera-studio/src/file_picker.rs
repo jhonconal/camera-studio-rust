@@ -121,8 +121,12 @@ impl FilePicker {
                     let path = item.path();
                     let name = item.file_name().to_string_lossy().into_owned();
                     let file_type = item.file_type().ok();
-                    let is_dir = file_type.map(|t| t.is_dir()).unwrap_or(false);
-                    let is_file = file_type.map(|t| t.is_file()).unwrap_or(false);
+                    let is_dir = file_type
+                        .map(|t| t.is_dir() || (t.is_symlink() && path.is_dir()))
+                        .unwrap_or(false);
+                    let is_file = file_type
+                        .map(|t| t.is_file() || (t.is_symlink() && path.is_file()))
+                        .unwrap_or(false);
                     if is_dir {
                         entries.push(Entry {
                             name,
@@ -306,12 +310,19 @@ impl FilePicker {
                         }
                         (None, PickerMode::Image) => "请选择一张图片".to_string(),
                     };
-                    ui.label(
-                        RichText::new(widgets::ellipsize_middle(&hint, 46))
-                            .size(12.0)
-                            .color(MUTED),
-                    )
-                    .on_hover_text(hint);
+                    let hint_max_w = (ui.available_width() - 220.0).max(120.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(hint_max_w, 34.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.label(
+                                RichText::new(widgets::ellipsize_middle(&hint, 36))
+                                    .size(12.0)
+                                    .color(MUTED),
+                            )
+                            .on_hover_text(&hint);
+                        },
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let can_confirm = match self.mode {
                             PickerMode::Image => {
@@ -320,7 +331,7 @@ impl FilePicker {
                             PickerMode::Folder => true,
                         };
                         ui.add_enabled_ui(can_confirm, |ui| {
-                            let dbg = PillButton::new(
+                            let confirm_resp = PillButton::new(
                                 self.mode.confirm_label(),
                                 126.0,
                                 34.0,
@@ -328,17 +339,7 @@ impl FilePicker {
                                 DARK_TEXT,
                             )
                             .show(ui);
-                            if dbg.hovered() || dbg.is_pointer_button_down_on() || dbg.clicked() {
-                                eprintln!(
-                                    "DBG confirm: enabled={} hovered={} down={} clicked={} rect={:?}",
-                                    dbg.enabled(),
-                                    dbg.hovered(),
-                                    dbg.is_pointer_button_down_on(),
-                                    dbg.clicked(),
-                                    dbg.rect
-                                );
-                            }
-                            if dbg.clicked() {
+                            if confirm_resp.clicked() {
                                 let target = match self.mode {
                                     PickerMode::Image => self.selected.clone(),
                                     PickerMode::Folder => self
@@ -453,4 +454,160 @@ fn home_dir() -> PathBuf {
         .filter(|p| p.is_dir())
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Event, PointerButton, RawInput};
+
+    fn run_frame(
+        ctx: &egui::Context,
+        picker: &mut FilePicker,
+        time: f64,
+        events: Vec<Event>,
+    ) -> (PickerOutcome, egui::FullOutput) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut outcome = PickerOutcome::None;
+        let output = ctx.run(input, |ctx| {
+            outcome = picker.show(ctx);
+        });
+        (outcome, output)
+    }
+
+    fn pointer_click(pos: Pos2) -> Vec<Event> {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    fn find_text_rect(output: &egui::FullOutput, needle: &str) -> Option<Rect> {
+        for clipped in &output.shapes {
+            if let egui::epaint::Shape::Text(text) = &clipped.shape {
+                if text.galley.text() == needle {
+                    return Some(Rect::from_min_size(text.pos, text.galley.size()));
+                }
+            }
+        }
+        None
+    }
+
+    fn create_temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "camera_studio_picker_test_{name}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn folder_picker_confirm_returns_current_dir() {
+        let dir = create_temp_dir("folder_confirm");
+        let canonical = dir.canonicalize().unwrap();
+        let ctx = egui::Context::default();
+        let mut picker = FilePicker::open(PickerMode::Folder, Some(dir.clone()));
+
+        // Lay out once so Modal computes its centered bounds and button rects.
+        let (_, _) = run_frame(&ctx, &mut picker, 0.0, Vec::new());
+        let (_, output) = run_frame(&ctx, &mut picker, 0.1, Vec::new());
+        let confirm_pos = find_text_rect(&output, "选择此文件夹")
+            .expect("confirm button label")
+            .center();
+
+        let (outcome, _) = run_frame(&ctx, &mut picker, 1.0, pointer_click(confirm_pos));
+        let _ = fs::remove_dir_all(&dir);
+        match outcome {
+            PickerOutcome::Picked(picked) => assert_eq!(picked, canonical),
+            PickerOutcome::Cancel => panic!("expected Picked, got Cancel"),
+            PickerOutcome::None => panic!("expected Picked, got None"),
+        }
+    }
+
+    #[test]
+    fn image_picker_requires_selection_then_confirms() {
+        let dir = create_temp_dir("image_confirm");
+        let img = dir.join("logo.png");
+        fs::write(&img, b"fake").unwrap();
+        let canonical_img = img.canonicalize().unwrap();
+
+        let ctx = egui::Context::default();
+        let mut picker = FilePicker::open(PickerMode::Image, Some(dir.clone()));
+
+        // Initial frames settle layout.
+        let (_, _) = run_frame(&ctx, &mut picker, 0.0, Vec::new());
+        let (_, output) = run_frame(&ctx, &mut picker, 0.1, Vec::new());
+        let confirm_pos = find_text_rect(&output, "选择图片")
+            .expect("confirm button label")
+            .center();
+
+        // Clicking confirm without a selection must do nothing.
+        let (outcome, _) = run_frame(&ctx, &mut picker, 1.0, pointer_click(confirm_pos));
+        assert!(matches!(outcome, PickerOutcome::None));
+
+        // Click the image row to select it.
+        let (_, output) = run_frame(&ctx, &mut picker, 2.0, Vec::new());
+        let row_pos = find_text_rect(&output, "logo.png")
+            .expect("image row label")
+            .center();
+        let (outcome, _) = run_frame(&ctx, &mut picker, 3.0, pointer_click(row_pos));
+        assert!(
+            matches!(outcome, PickerOutcome::None),
+            "expected None after selecting row, got {}",
+            match outcome {
+                PickerOutcome::None => "None".to_string(),
+                PickerOutcome::Cancel => "Cancel".to_string(),
+                PickerOutcome::Picked(p) => format!("Picked({})", p.display()),
+            }
+        );
+        assert_eq!(picker.selected.as_deref(), Some(canonical_img.as_path()));
+
+        // Now confirm succeeds.
+        let (_, output) = run_frame(&ctx, &mut picker, 4.0, Vec::new());
+        let confirm_pos = find_text_rect(&output, "选择图片")
+            .expect("confirm button label")
+            .center();
+        let (outcome, _) = run_frame(&ctx, &mut picker, 5.0, pointer_click(confirm_pos));
+        let _ = fs::remove_dir_all(&dir);
+        match outcome {
+            PickerOutcome::Picked(picked) => assert_eq!(picked, canonical_img),
+            PickerOutcome::Cancel => panic!("expected Picked, got Cancel"),
+            PickerOutcome::None => panic!("expected Picked, got None"),
+        }
+    }
+
+    #[test]
+    fn picker_cancel_button_returns_cancel() {
+        let dir = create_temp_dir("cancel");
+        let ctx = egui::Context::default();
+        let mut picker = FilePicker::open(PickerMode::Folder, Some(dir.clone()));
+
+        let (_, _) = run_frame(&ctx, &mut picker, 0.0, Vec::new());
+        let (_, output) = run_frame(&ctx, &mut picker, 0.1, Vec::new());
+        let cancel_pos = find_text_rect(&output, "取消")
+            .expect("cancel button label")
+            .center();
+
+        let (outcome, _) = run_frame(&ctx, &mut picker, 1.0, pointer_click(cancel_pos));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(matches!(outcome, PickerOutcome::Cancel));
+    }
 }

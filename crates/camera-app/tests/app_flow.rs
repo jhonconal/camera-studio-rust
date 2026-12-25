@@ -591,6 +591,7 @@ fn format_switch_failure_restores_previous_format_and_hard_failure_closes() {
 
 #[test]
 fn recording_end_to_end_produces_playable_mp4_and_unique_names() {
+    let _ffmpeg_guard = lock_ffmpeg_test();
     let Some(ffmpeg) = ffmpeg_or_skip() else {
         return;
     };
@@ -728,6 +729,7 @@ fn recording_end_to_end_produces_playable_mp4_and_unique_names() {
 
 #[test]
 fn recording_mkv_h265_when_supported() {
+    let _ffmpeg_guard = lock_ffmpeg_test();
     let Some(ffmpeg) = ffmpeg_or_skip() else {
         return;
     };
@@ -794,6 +796,7 @@ fn recording_mkv_h265_when_supported() {
 
 #[test]
 fn recording_locks_device_format_watermark_and_output() {
+    let _ffmpeg_guard = lock_ffmpeg_test();
     let Some(ffmpeg) = ffmpeg_or_skip() else {
         return;
     };
@@ -954,6 +957,7 @@ fn capture_interruption_without_recording_closes_camera_and_allows_retry() {
 
 #[test]
 fn capture_interruption_while_recording_finalizes_the_file() {
+    let _ffmpeg_guard = lock_ffmpeg_test();
     let Some(ffmpeg) = ffmpeg_or_skip() else {
         return;
     };
@@ -1020,6 +1024,7 @@ fn capture_interruption_while_recording_finalizes_the_file() {
 
 #[test]
 fn graceful_shutdown_waits_for_recording_and_persists_settings() {
+    let _ffmpeg_guard = lock_ffmpeg_test();
     let Some(ffmpeg) = ffmpeg_or_skip() else {
         return;
     };
@@ -1126,11 +1131,22 @@ fn corrupt_settings_are_backed_up_and_defaults_are_used() {
         .output_dir
         .as_os_str()
         .is_empty());
-    assert!(controller
-        .settings()
-        .output
-        .output_dir
-        .ends_with("CameraStudio"));
+    assert_eq!(
+        controller.settings().output.output_dir,
+        camera_app::default_output_dir()
+    );
+    assert!(
+        controller
+            .settings()
+            .output
+            .output_dir
+            .ends_with("CameraStudio")
+            || controller
+                .settings()
+                .output
+                .output_dir
+                .ends_with("recordings")
+    );
     assert!(controller
         .toasts()
         .iter()

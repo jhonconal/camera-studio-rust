@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Camera Studio
+Comment=本地摄像头工作站
+Exec=camera-studio
+Icon=camera-studio
+StartupWMClass=camera-studio
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;

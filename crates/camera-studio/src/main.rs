@@ -1,5 +1,7 @@
 mod app;
 mod cli;
+#[cfg(feature = "demo")]
+mod demo;
 mod file_picker;
 mod inspector;
 mod preview;
@@ -48,43 +50,18 @@ fn run_gui() -> anyhow::Result<()> {
     .map_err(|err| anyhow::anyhow!("{err}"))
 }
 
-/// A small generated window icon: amber rounded square with a dark lens, so
-/// the app does not need to ship a platform-specific icon resource.
+/// Window and taskbar icon decoded from the shared PNG asset generated from
+/// `assets/logo.png`.
 fn app_icon() -> eframe::egui::IconData {
-    const SIZE: usize = 64;
-    let mut rgba = vec![0u8; SIZE * SIZE * 4];
-    let centre = (SIZE as f32 - 1.0) / 2.0;
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let px = x as f32;
-            let py = y as f32;
-            // Signed distance to a rounded square (corner radius 14).
-            let radius = 14.0f32;
-            let dx = (px - centre).abs() - (centre - radius);
-            let dy = (py - centre).abs() - (centre - radius);
-            let outside =
-                (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - radius;
-            let coverage = (0.5 - outside).clamp(0.0, 1.0);
-            if coverage <= 0.0 {
-                continue;
-            }
-            let dist = ((px - centre).powi(2) + (py - centre).powi(2)).sqrt();
-            let (r, g, b) = if (dist - 17.0).abs() <= 3.4 || dist <= 7.0 {
-                (0x1A, 0x12, 0x05)
-            } else {
-                (0xF5, 0xA5, 0x24)
-            };
-            let i = (y * SIZE + x) * 4;
-            rgba[i] = r;
-            rgba[i + 1] = g;
-            rgba[i + 2] = b;
-            rgba[i + 3] = (coverage * 255.0).round() as u8;
-        }
-    }
+    const ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/icon-256.png");
+    let decoded = image::load_from_memory(ICON_PNG)
+        .expect("embedded assets/icons/icon-256.png must be a valid PNG")
+        .to_rgba8();
+    let (width, height) = decoded.dimensions();
     eframe::egui::IconData {
-        rgba,
-        width: SIZE as u32,
-        height: SIZE as u32,
+        rgba: decoded.into_raw(),
+        width,
+        height,
     }
 }
 
@@ -101,4 +78,17 @@ fn init_tracing(gui: bool) {
         .with_writer(std::io::stderr)
         .with_target(false)
         .try_init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_icon_decodes_to_256_rgba() {
+        let icon = app_icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+        assert!(icon.rgba.chunks_exact(4).any(|px| px[3] > 0));
+    }
 }

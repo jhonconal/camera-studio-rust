@@ -1,0 +1,23 @@
+[package]
+name = "camera-app"
+description = "Application state machine, capture/media workers and controller for Camera Studio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+camera-core = { path = "../camera-core" }
+camera-media = { path = "../camera-media" }
+chrono.workspace = true
+crossbeam-channel.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+tempfile.workspace = true

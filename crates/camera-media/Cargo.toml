@@ -1,0 +1,20 @@
+[package]
+name = "camera-media"
+description = "Watermark compositing, snapshot encoding, file naming and FFmpeg recording for Camera Studio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+camera-core = { path = "../camera-core" }
+ab_glyph.workspace = true
+chrono.workspace = true
+crossbeam-channel.workspace = true
+image.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

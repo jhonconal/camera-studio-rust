@@ -1,0 +1,17 @@
+[package]
+name = "camera-capture"
+description = "Camera capture adapter for Camera Studio: nokhwa on all platforms with native V4L2 enrichment on Linux."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+camera-core = { path = "../camera-core" }
+nokhwa.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+v4l = "0.14"

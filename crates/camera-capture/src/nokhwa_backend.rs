@@ -755,7 +755,23 @@ impl CameraSession for NokhwaSession {
             ))
         })?;
         let (width, height) = decoded.dimensions();
-        let pixels = decoded.into_raw();
+        let mut pixels = decoded.into_raw();
+        let expected = width as usize * height as usize * 4;
+        if pixels.len() > expected {
+            // On macOS AVFoundation, nokhwa uses CVPixelBufferGetDataSize which may
+            // include trailing padding/alignment bytes past width * height (e.g.
+            // 1845760 vs 1843200 bytes for 1280x720 YUYV, producing 3691520 RGBA
+            // bytes instead of 3686400). ImageBuffer::from_raw accepts oversized
+            // Vecs, so trim the trailing padding before Frame's strict check.
+            tracing::trace!(
+                width,
+                height,
+                actual = pixels.len(),
+                expected,
+                "截断解码后 RGBA 缓冲区末尾的对齐填充字节"
+            );
+            pixels.truncate(expected);
+        }
         self.sequence = self.sequence.wrapping_add(1);
         Frame::new(self.sequence, SystemTime::now(), width, height, pixels)
             .map_err(|err| CoreError::Capture(err.to_string()))

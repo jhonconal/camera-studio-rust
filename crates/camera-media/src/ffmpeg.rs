@@ -44,7 +44,9 @@ fn is_executable_file(path: &Path) -> bool {
 /// 1. `CAMERA_STUDIO_FFMPEG` (explicit override);
 /// 2. a sidecar next to the Camera Studio executable (including `.app`
 ///    resource folders on macOS);
-/// 3. `PATH`.
+/// 3. `PATH`;
+/// 4. common macOS package-manager directories (GUI `.app` launches do not
+///    inherit the user's shell `PATH`).
 pub fn find_ffmpeg() -> Option<PathBuf> {
     if let Some(configured) = std::env::var_os("CAMERA_STUDIO_FFMPEG") {
         if !configured.is_empty() {
@@ -84,6 +86,16 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
             let candidate = dir.join(ffmpeg_exe_name());
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] {
+            let candidate = Path::new(dir).join(ffmpeg_exe_name());
             if is_executable_file(&candidate) {
                 return Some(candidate);
             }

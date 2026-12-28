@@ -398,6 +398,7 @@ impl NokhwaSession {
                 // Last-resort fallback to the format the camera opened with.
                 tracing::warn!(%err, "打开首选格式的视频流失败，回退到原始格式");
                 if let Some(original) = &current_video {
+                    let _ = camera.stop_stream();
                     restore_initial_format(&mut camera, initial_camera_format);
                     selected = original.clone();
                     camera.open_stream().map_err(map_nokhwa_error)?;
@@ -709,6 +710,15 @@ impl CameraSession for NokhwaSession {
                 format.label()
             )));
         }
+        if format == &self.format && self.camera.is_stream_open() {
+            return Ok(self.capabilities.controls.clone());
+        }
+        if self.camera.is_stream_open() {
+            self.camera.stop_stream().map_err(|err| {
+                let mapped = map_nokhwa_error(err);
+                CoreError::Capture(format!("切换格式前无法停止当前视频流：{mapped}"))
+            })?;
+        }
         apply_camera_format(&mut self.camera, format)?;
         self.camera.open_stream().map_err(|err| {
             let mapped = map_nokhwa_error(err);
@@ -841,5 +851,271 @@ mod tests {
         ));
         let err = nokhwa::NokhwaError::ReadFrameError("Could not capture frame".into());
         assert!(matches!(map_nokhwa_error(err), CoreError::Capture(_)));
+    }
+
+    mod mock_session {
+        use std::borrow::Cow;
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        use nokhwa::camera_traits::CaptureBackendTrait;
+        use nokhwa::utils::{
+            ApiBackend, CameraControl, CameraFormat, CameraIndex, CameraInfo as NokhwaCameraInfo,
+            ControlValueSetter, FrameFormat, KnownCameraControl, Resolution,
+        };
+        use nokhwa::{Buffer, NokhwaError};
+
+        use super::*;
+
+        #[derive(Debug, Default)]
+        pub struct MockState {
+            pub events: Vec<String>,
+            pub stream_open: bool,
+            pub format: Option<CameraFormat>,
+            pub fail_set_format: Option<CameraFormat>,
+        }
+
+        pub struct MockCaptureBackend {
+            info: NokhwaCameraInfo,
+            supported: Vec<CameraFormat>,
+            state: Arc<Mutex<MockState>>,
+        }
+
+        impl MockCaptureBackend {
+            pub fn new(
+                index: CameraIndex,
+                initial: CameraFormat,
+                supported: Vec<CameraFormat>,
+                state: Arc<Mutex<MockState>>,
+            ) -> Self {
+                state.lock().unwrap().format = Some(initial);
+                Self {
+                    info: NokhwaCameraInfo::new("Mock Cam", "mock", "", index),
+                    supported,
+                    state,
+                }
+            }
+        }
+
+        impl CaptureBackendTrait for MockCaptureBackend {
+            fn backend(&self) -> ApiBackend {
+                ApiBackend::Auto
+            }
+
+            fn camera_info(&self) -> &NokhwaCameraInfo {
+                &self.info
+            }
+
+            fn refresh_camera_format(&mut self) -> Result<(), NokhwaError> {
+                Ok(())
+            }
+
+            fn camera_format(&self) -> CameraFormat {
+                self.state.lock().unwrap().format.unwrap()
+            }
+
+            fn set_camera_format(&mut self, new_fmt: CameraFormat) -> Result<(), NokhwaError> {
+                let mut state = self.state.lock().unwrap();
+                state.events.push(format!(
+                    "set:{}x{}@{}",
+                    new_fmt.width(),
+                    new_fmt.height(),
+                    new_fmt.frame_rate()
+                ));
+                if state.stream_open {
+                    return Err(NokhwaError::SetPropertyError {
+                        property: "Resolution, FrameFormat".into(),
+                        value: new_fmt.to_string(),
+                        error: "Device or resource busy (os error 16)".into(),
+                    });
+                }
+                if state.fail_set_format == Some(new_fmt) {
+                    return Err(NokhwaError::SetPropertyError {
+                        property: "Resolution, FrameFormat".into(),
+                        value: new_fmt.to_string(),
+                        error: "Simulated reconfigure failure".into(),
+                    });
+                }
+                state.format = Some(new_fmt);
+                Ok(())
+            }
+
+            fn compatible_list_by_resolution(
+                &mut self,
+                fourcc: FrameFormat,
+            ) -> Result<HashMap<Resolution, Vec<u32>>, NokhwaError> {
+                let mut map: HashMap<Resolution, Vec<u32>> = HashMap::new();
+                for fmt in &self.supported {
+                    if fmt.format() == fourcc {
+                        map.entry(fmt.resolution())
+                            .or_default()
+                            .push(fmt.frame_rate());
+                    }
+                }
+                Ok(map)
+            }
+
+            fn compatible_fourcc(&mut self) -> Result<Vec<FrameFormat>, NokhwaError> {
+                let mut fourccs: Vec<FrameFormat> =
+                    self.supported.iter().map(CameraFormat::format).collect();
+                fourccs.sort();
+                fourccs.dedup();
+                Ok(fourccs)
+            }
+
+            fn resolution(&self) -> Resolution {
+                self.camera_format().resolution()
+            }
+
+            fn set_resolution(&mut self, new_res: Resolution) -> Result<(), NokhwaError> {
+                let mut fmt = self.camera_format();
+                fmt.set_resolution(new_res);
+                self.set_camera_format(fmt)
+            }
+
+            fn frame_rate(&self) -> u32 {
+                self.camera_format().frame_rate()
+            }
+
+            fn set_frame_rate(&mut self, new_fps: u32) -> Result<(), NokhwaError> {
+                let mut fmt = self.camera_format();
+                fmt.set_frame_rate(new_fps);
+                self.set_camera_format(fmt)
+            }
+
+            fn frame_format(&self) -> FrameFormat {
+                self.camera_format().format()
+            }
+
+            fn set_frame_format(&mut self, fourcc: FrameFormat) -> Result<(), NokhwaError> {
+                let mut fmt = self.camera_format();
+                fmt.set_format(fourcc);
+                self.set_camera_format(fmt)
+            }
+
+            fn camera_control(
+                &self,
+                control: KnownCameraControl,
+            ) -> Result<CameraControl, NokhwaError> {
+                Err(NokhwaError::GetPropertyError {
+                    property: control.to_string(),
+                    error: "not supported".into(),
+                })
+            }
+
+            fn camera_controls(&self) -> Result<Vec<CameraControl>, NokhwaError> {
+                Ok(Vec::new())
+            }
+
+            fn set_camera_control(
+                &mut self,
+                id: KnownCameraControl,
+                _value: ControlValueSetter,
+            ) -> Result<(), NokhwaError> {
+                Err(NokhwaError::SetPropertyError {
+                    property: id.to_string(),
+                    value: String::new(),
+                    error: "not supported".into(),
+                })
+            }
+
+            fn open_stream(&mut self) -> Result<(), NokhwaError> {
+                let mut state = self.state.lock().unwrap();
+                state.events.push("open".into());
+                state.stream_open = true;
+                Ok(())
+            }
+
+            fn is_stream_open(&self) -> bool {
+                self.state.lock().unwrap().stream_open
+            }
+
+            fn frame(&mut self) -> Result<Buffer, NokhwaError> {
+                Err(NokhwaError::ReadFrameError("no frame".into()))
+            }
+
+            fn frame_raw(&mut self) -> Result<Cow<'_, [u8]>, NokhwaError> {
+                Err(NokhwaError::ReadFrameError("no frame".into()))
+            }
+
+            fn stop_stream(&mut self) -> Result<(), NokhwaError> {
+                let mut state = self.state.lock().unwrap();
+                state.events.push("stop".into());
+                state.stream_open = false;
+                Ok(())
+            }
+        }
+
+        pub fn open_mock_session() -> (NokhwaSession, Arc<Mutex<MockState>>, VideoFormat, VideoFormat)
+        {
+            let fmt_1080p = VideoFormat::new(PixelFormat::Mjpeg, 1920, 1080, 30);
+            let fmt_720p = VideoFormat::new(PixelFormat::Mjpeg, 1280, 720, 30);
+            let cam_1080p = camera_format_from_video(&fmt_1080p).unwrap();
+            let cam_720p = camera_format_from_video(&fmt_720p).unwrap();
+            let state = Arc::new(Mutex::new(MockState::default()));
+            let index = CameraIndex::String("mock".into());
+            let mock = MockCaptureBackend::new(
+                index.clone(),
+                cam_1080p,
+                vec![cam_1080p, cam_720p],
+                Arc::clone(&state),
+            );
+            let camera = Camera::with_custom(index.clone(), ApiBackend::Auto, Box::new(mock));
+            let session =
+                NokhwaSession::open(camera, DeviceId::new("nokhwa:mock"), index, Some(&fmt_1080p))
+                    .unwrap();
+            state.lock().unwrap().events.clear();
+            (session, state, fmt_1080p, fmt_720p)
+        }
+    }
+
+    #[test]
+    fn set_format_stops_stream_before_reconfiguring() {
+        let (mut session, state, fmt_1080p, fmt_720p) = mock_session::open_mock_session();
+        assert_eq!(session.format(), fmt_1080p);
+        assert!(state.lock().unwrap().stream_open);
+
+        session.set_format(&fmt_720p).unwrap();
+
+        assert_eq!(session.format(), fmt_720p);
+        let guard = state.lock().unwrap();
+        assert!(guard.stream_open);
+        assert_eq!(guard.events, vec!["stop", "set:1280x720@30", "open"]);
+    }
+
+    #[test]
+    fn set_format_recovers_previous_format_after_reconfigure_failure() {
+        let (mut session, state, fmt_1080p, fmt_720p) = mock_session::open_mock_session();
+        state.lock().unwrap().fail_set_format = Some(camera_format_from_video(&fmt_720p).unwrap());
+
+        assert!(session.set_format(&fmt_720p).is_err());
+        session.set_format(&fmt_1080p).unwrap();
+
+        assert_eq!(session.format(), fmt_1080p);
+        let guard = state.lock().unwrap();
+        assert!(guard.stream_open);
+        assert_eq!(
+            guard.events,
+            vec!["stop", "set:1280x720@30", "set:1920x1080@30", "open"]
+        );
+    }
+
+    #[test]
+    fn set_format_noop_when_already_streaming_same_format_and_unsupported_keeps_stream_open() {
+        let (mut session, state, fmt_1080p, _fmt_720p) = mock_session::open_mock_session();
+
+        let unsupported = VideoFormat::new(PixelFormat::Mjpeg, 3840, 2160, 60);
+        assert!(matches!(
+            session.set_format(&unsupported),
+            Err(CoreError::Unsupported(_))
+        ));
+        assert!(state.lock().unwrap().stream_open);
+        assert!(state.lock().unwrap().events.is_empty());
+
+        session.set_format(&fmt_1080p).unwrap();
+        assert_eq!(session.format(), fmt_1080p);
+        let guard = state.lock().unwrap();
+        assert!(guard.stream_open);
+        assert!(guard.events.is_empty());
     }
 }
